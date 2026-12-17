@@ -152,6 +152,21 @@ const map = new maplibregl.Map({
   attributionControl: { compact: true }
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+// "2D" button: resets tilt and rotation, only visible when the map is tilted/rotated
+class FlatCtrl {
+  onAdd(m) {
+    const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = '2D'; b.title = 'Zurück zur 2D-Ansicht';
+    b.setAttribute('aria-label', 'Zurück zur 2D-Ansicht'); b.style.cssText = 'font-weight:700;font-size:13px;color:#0b1f4b';
+    b.addEventListener('click', () => m.easeTo({ pitch: 0, bearing: 0, duration: 500 }));
+    d.appendChild(b); d.style.display = 'none';
+    const upd = () => { d.style.display = (m.getPitch() > 1 || Math.abs(m.getBearing()) > 1) ? '' : 'none'; };
+    m.on('pitchend', upd); m.on('rotateend', upd); m.on('moveend', upd);
+    return d;
+  }
+  onRemove() {}
+}
+map.addControl(new FlatCtrl(), 'bottom-right');
 const marker = new maplibregl.Marker({ color: '#0b1f4b', draggable: true });
 marker.on('dragend', () => { const p = marker.getLngLat(); setStart([p.lng, p.lat]); });
 
@@ -174,7 +189,13 @@ function setStart(ll, recalc = true) {
   state.start = ll; store.set('start', ll);
   marker.setLngLat(ll).addTo(map);
   $('go').disabled = false;
-  if (recalc && ready()) calc(); else if (!ready()) needKey();
+  if (recalc) dirty();
+}
+// settings changed: wait for the button instead of recalculating
+function dirty() {
+  if (!state.start) return;
+  if (!ready()) return needKey();
+  setStatus(isoData.features.length ? 'Geändert. Tippe auf „Reichweite berechnen“.' : 'Bereit. Tippe auf „Reichweite berechnen“.');
 }
 
 // ---------- UI ----------
@@ -193,12 +214,12 @@ function setStatus(msg, err) { const s = $('status'); s.textContent = msg; s.cla
 
 document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => {
   state.mode = b.dataset.m; store.set('mode', state.mode); renderUI();
-  if (state.start && ready()) calc(); else if (state.start) needKey();
+  dirty();
 }));
 $('t').addEventListener('input', () => { state.min = VALS[+$('t').value]; $('tval').textContent = fmtMin(state.min); });
-$('t').addEventListener('change', () => { store.set('min', state.min); if (state.start && ready()) calc(); });
-$('bands').addEventListener('change', () => { state.bands = $('bands').checked; store.set('bands', state.bands); if (state.start && ready()) calc(); });
-$('when').addEventListener('change', () => { if (state.start && ready()) calc(); });
+$('t').addEventListener('change', () => { store.set('min', state.min); dirty(); });
+$('bands').addEventListener('change', () => { state.bands = $('bands').checked; store.set('bands', state.bands); dirty(); });
+$('when').addEventListener('change', dirty);
 $('go').addEventListener('click', () => ready() ? calc() : needKey());
 
 // default departure: next weekday 08:00 local
@@ -216,7 +237,7 @@ $('dlg').addEventListener('close', () => {
   if ($('dlg').returnValue !== 'ok') return;
   keys = { ors: $('orsk').value.trim(), ttid: $('ttid').value.trim(), ttk: $('ttk').value.trim() };
   store.set('keys', keys);
-  if (state.start && ready()) calc();
+  dirty();
 });
 
 // Location
