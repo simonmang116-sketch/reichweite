@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reichweite</title>
+<meta name="description" content="Erreichbarkeitskarte: Wie weit komme ich in X Minuten mit Auto, ÖPNV, Fahrrad oder zu Fuß?">
+<meta name="theme-color" content="#0b1f4b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Reichweite">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+:root{--blue:#0b1f4b;--accent:#e0115f;--bg:#fff;--ink:#0b1f4b;--mut:#5b6785;--line:#dde2ee;--chip:#eef1f8;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1830;--ink:#eef1f8;--mut:#9aa6c4;--line:#26324f;--chip:#1a2542;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);-webkit-tap-highlight-color:transparent}
+#map{position:fixed;inset:0}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.top{position:fixed;top:calc(env(safe-area-inset-top) + 10px);left:10px;right:10px;display:flex;gap:8px;z-index:5}
+.search{flex:1;position:relative}
+.search input{width:100%;height:46px;border:0;border-radius:14px;padding:0 14px;background:var(--bg);box-shadow:0 2px 12px rgba(0,0,0,.18);font-size:16px}
+.ibtn{width:46px;height:46px;border:0;border-radius:14px;background:var(--bg);box-shadow:0 2px 12px rgba(0,0,0,.18);display:grid;place-items:center;flex:none}
+.ibtn svg{width:22px;height:22px}
+#sugg{position:absolute;top:52px;left:0;right:0;background:var(--bg);border-radius:14px;box-shadow:0 4px 18px rgba(0,0,0,.2);overflow:hidden;display:none}
+#sugg button{display:block;width:100%;text-align:left;border:0;background:none;padding:12px 14px;border-bottom:1px solid var(--line)}
+#sugg button:last-child{border:0}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-radius:20px 20px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.18);padding:12px 16px calc(env(safe-area-inset-bottom) + 14px);max-width:560px;margin:0 auto}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;background:var(--chip);padding:4px;border-radius:14px}
+.seg button{border:0;background:none;border-radius:10px;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;gap:2px;color:var(--mut)}
+.seg button svg{width:22px;height:22px}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.15);font-weight:600}
+.row{display:flex;align-items:center;gap:12px;margin-top:12px}
+.row label{font-size:14px;color:var(--mut)}
+#t{flex:1;accent-color:var(--accent);height:32px}
+#tval{font-weight:700;font-size:22px;width:4.2em;text-align:right;font-variant-numeric:tabular-nums}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--chip);border-radius:999px;padding:6px 12px;font-size:14px;min-height:36px}
+.chip input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
+.chip input[type=datetime-local]{border:0;background:none;font-size:14px;padding:0}
+#dep{display:none}
+#status{font-size:14px;color:var(--mut);margin-top:10px;min-height:20px}
+#status.err{color:var(--accent)}
+.go{width:100%;height:50px;border:0;border-radius:14px;background:var(--accent);color:#fff;font-weight:700;font-size:17px;margin-top:10px}
+.go:disabled{opacity:.5}
+dialog{border:0;border-radius:18px;padding:20px;width:min(92vw,440px);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(5,10,30,.5)}
+dialog h2{margin:0 0 6px;font-size:22px}
+dialog p{margin:6px 0 14px;color:var(--mut);font-size:14px}
+dialog label{display:block;font-size:14px;font-weight:600;margin-top:12px}
+dialog input{width:100%;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;margin-top:4px;background:var(--chip);font-size:16px}
+dialog a{color:var(--accent)}
+.drow{display:flex;gap:8px;margin-top:18px}
+.drow button{flex:1;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--chip)}
+.drow button.pri{background:var(--accent);color:#fff;border:0;font-weight:700}
+.legend{display:flex;gap:10px;font-size:13px;color:var(--mut);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.maplibregl-ctrl-bottom-right{bottom:var(--sheeth,260px)}
+.maplibregl-ctrl-attrib{font-size:11px}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Karte"></div>
+
+<div class="top">
+  <div class="search">
+    <input id="q" type="search" placeholder="Ort suchen oder Karte antippen" autocomplete="off" enterkeyhint="search">
+    <div id="sugg" role="listbox"></div>
+  </div>
+  <button class="ibtn" id="loc" aria-label="Mein Standort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button class="ibtn" id="cfg" aria-label="Einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</div>
+
+<div class="sheet" id="sheet">
+  <div class="seg" id="modes">
+    <button data-m="car" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 17h14M5 17v2M19 17v2M3 13l2-6h14l2 6v4H3z"/><circle cx="7.5" cy="14" r="1"/><circle cx="16.5" cy="14" r="1"/></svg>Auto</button>
+    <button data-m="pt" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M8 21l2-4M16 21l-2-4"/><circle cx="9" cy="14" r=".8"/><circle cx="15" cy="14" r=".8"/></svg>ÖPNV</button>
+    <button data-m="bike" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-8h5l3 8M10 8l2 8h-6M14 5h3"/></svg>Fahrrad</button>
+    <button data-m="walk" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13" cy="4" r="2"/><path d="M10 22l2-7 3 3v4M9 12l2-5 4 2 2 3M11 7l-3 2-1 3"/></svg>Zu Fuß</button>
+  </div>
+  <div class="row">
+    <label for="t">Zeit</label>
+    <input id="t" type="range" min="5" max="120" step="5" value="30">
+    <span id="tval">30 min</span>
+  </div>
+  <div class="opts">
+    <label class="chip"><input type="checkbox" id="bands" checked> Abstufungen</label>
+    <label class="chip" id="dep">Abfahrt <input type="datetime-local" id="when"></label>
+  </div>
+  <div class="legend" id="legend"></div>
+  <div id="status">Tippe auf die Karte, um einen Startpunkt zu setzen.</div>
+  <button class="go" id="go" disabled>Reichweite berechnen</button>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dform">
+    <h2>API-Schlüssel</h2>
+    <p>Die Schlüssel werden nur in diesem Browser gespeichert und direkt an die jeweilige API gesendet.</p>
+    <label for="orsk">OpenRouteService API-Key <span style="font-weight:400">(Auto, Fahrrad, Fuß, Suche)</span></label>
+    <input id="orsk" type="password" autocomplete="off" spellcheck="false">
+    <p style="margin:4px 0 0">Kostenlos: <a href="https://openrouteservice.org/dev/#/signup" target="_blank" rel="noopener">openrouteservice.org</a></p>
+    <label for="ttid">TravelTime Application ID <span style="font-weight:400">(ÖPNV, Auto über 60 min)</span></label>
+    <input id="ttid" type="text" autocomplete="off" spellcheck="false">
+    <label for="ttk">TravelTime API-Key</label>
+    <input id="ttk" type="password" autocomplete="off" spellcheck="false">
+    <p style="margin:4px 0 0">Kostenlos: <a href="https://account.traveltime.com/signup" target="_blank" rel="noopener">traveltime.com</a></p>
+    <div class="drow"><button value="cancel" type="submit">Abbrechen</button><button value="ok" class="pri" type="submit">Speichern</button></div>
+  </form>
+</dialog>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('rw.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('rw.' + k, JSON.stringify(v)); } catch {} }
+};
+const MODES = {
+  car:  { name: 'Auto',    color: '#e0115f', ors: 'driving-car',     tt: 'driving',          orsMax: 60 },
+  pt:   { name: 'ÖPNV',    color: '#6a2cd8', ors: null,              tt: 'public_transport', orsMax: 0 },
+  bike: { name: 'Fahrrad', color: '#0a8f6a', ors: 'cycling-regular', tt: 'cycling',          orsMax: 300 },
+  walk: { name: 'Zu Fuß',  color: '#e07a00', ors: 'foot-walking',    tt: 'walking',          orsMax: 1200 }
+};
+const TT_MAX = 240;
+
+let state = {
+  mode: store.get('mode', 'car'),
+  min: store.get('min', 30),
+  bands: store.get('bands', true),
+  start: store.get('start', null),
+  view: store.get('view', { center: [11.576, 48.137], zoom: 10.5 })
+};
+let keys = store.get('keys', { ors: '', ttid: '', ttk: '' });
+
+// ---------- Map ----------
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: state.view.center, zoom: state.view.zoom,
+  attributionControl: { compact: true }
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+const marker = new maplibregl.Marker({ color: '#0b1f4b', draggable: true });
+marker.on('dragend', () => { const p = marker.getLngLat(); setStart([p.lng, p.lat]); });
+
+const empty = { type: 'FeatureCollection', features: [] };
+let isoData = empty;
+function ensureLayers() {
+  if (map.getSource('iso')) return;
+  map.addSource('iso', { type: 'geojson', data: isoData });
+  map.addLayer({ id: 'iso-fill', type: 'fill', source: 'iso',
+    paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['get', 'op'] } });
+  map.addLayer({ id: 'iso-line', type: 'line', source: 'iso',
+    paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': .9 } });
+}
+map.on('load', () => { ensureLayers(); if (state.start) setStart(state.start, false); });
+map.on('error', e => { if (/style|tiles/i.test(e.error?.message || '')) setStatus('Karte konnte nicht vollständig geladen werden.', true); });
+map.on('click', e => { setStart([e.lngLat.lng, e.lngLat.lat]); });
+map.on('moveend', () => { const c = map.getCenter(); store.set('view', { center: [c.lng, c.lat], zoom: map.getZoom() }); });
+
+function setStart(ll, recalc = true) {
+  state.start = ll; store.set('start', ll);
+  marker.setLngLat(ll).addTo(map);
+  $('go').disabled = false;
+  if (recalc && ready()) calc(); else if (!ready()) needKey();
+}
+
+// ---------- UI ----------
+function renderUI() {
+  document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === state.mode));
+  $('t').value = state.min; $('tval').textContent = fmtMin(state.min);
+  $('bands').checked = state.bands;
+  $('dep').style.display = state.mode === 'pt' ? 'inline-flex' : 'none';
+  document.documentElement.style.setProperty('--accent', MODES[state.mode].color);
+  $('go').disabled = !state.start;
+}
+function fmtMin(m) { return m < 60 ? m + ' min' : (Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 : '')); }
+function setStatus(msg, err) { const s = $('status'); s.textContent = msg; s.className = err ? 'err' : ''; }
+
+document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => {
+  state.mode = b.dataset.m; store.set('mode', state.mode); renderUI();
+  if (state.start && ready()) calc(); else if (state.start) needKey();
+}));
+$('t').addEventListener('input', () => { state.min = +$('t').value; $('tval').textContent = fmtMin(state.min); });
+$('t').addEventListener('change', () => { store.set('min', state.min); if (state.start && ready()) calc(); });
+$('bands').addEventListener('change', () => { state.bands = $('bands').checked; store.set('bands', state.bands); if (state.start && ready()) calc(); });
+$('when').addEventListener('change', () => { if (state.start && ready()) calc(); });
+$('go').addEventListener('click', () => ready() ? calc() : needKey());
+
+// default departure: next weekday 08:00 local
+(function () {
+  const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0);
+  while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1);
+  const p = n => String(n).padStart(2, '0');
+  $('when').value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T08:00`;
+})();
+
+// Settings
+function openCfg() { $('orsk').value = keys.ors; $('ttid').value = keys.ttid; $('ttk').value = keys.ttk; $('dlg').showModal(); }
+$('cfg').addEventListener('click', openCfg);
+$('dlg').addEventListener('close', () => {
+  if ($('dlg').returnValue !== 'ok') return;
+  keys = { ors: $('orsk').value.trim(), ttid: $('ttid').value.trim(), ttk: $('ttk').value.trim() };
+  store.set('keys', keys);
+  if (state.start && ready()) calc();
+});
+
+// Location
+$('loc').addEventListener('click', () => {
+  if (!navigator.geolocation) return setStatus('Standort wird von diesem Browser nicht unterstützt.', true);
+  setStatus('Standort wird ermittelt …');
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll = [p.coords.longitude, p.coords.latitude];
+    map.flyTo({ center: ll, zoom: Math.max(map.getZoom(), 11) });
+    setStart(ll);
+  }, e => setStatus('Standort nicht verfügbar: ' + (e.code === 1 ? 'Zugriff verweigert.' : e.message), true),
+  { enableHighAccuracy: true, timeout: 10000 });
+});
+
+// Search (ORS geocoding / Pelias)
+let st;
+$('q').addEventListener('input', () => { clearTimeout(st); st = setTimeout(suggest, 350); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); suggest(true); } });
+document.addEventListener('click', e => { if (!e.target.closest('.search')) $('sugg').style.display = 'none'; });
+async function suggest(pickFirst) {
+  const text = $('q').value.trim(); const box = $('sugg');
+  if (text.length < 3) { box.style.display = 'none'; return; }
+  if (!keys.ors) { needKey(); return; }
+  try {
+    const c = map.getCenter();
+    const u = `https://api.openrouteservice.org/geocode/autocomplete?api_key=${encodeURIComponent(keys.ors)}&text=${encodeURIComponent(text)}&focus.point.lon=${c.lng}&focus.point.lat=${c.lat}&lang=de&size=6`;
+    const r = await fetch(u); if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    const fs = j.features || [];
+    if (pickFirst && fs[0]) return pick(fs[0]);
+    box.innerHTML = '';
+    fs.forEach(f => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.textContent = f.properties.label; b.addEventListener('click', () => pick(f));
+      box.appendChild(b);
+    });
+    box.style.display = fs.length ? 'block' : 'none';
+  } catch (e) { setStatus('Suche fehlgeschlagen (' + e.message + ').', true); }
+}
+function pick(f) {
+  $('sugg').style.display = 'none'; $('q').value = f.properties.label; $('q').blur();
+  const ll = f.geometry.coordinates; map.flyTo({ center: ll, zoom: 11.5 }); setStart(ll);
+}
+
+// ---------- Routing ----------
+function provider() {
+  const m = MODES[state.mode];
+  if (m.ors && state.min <= m.orsMax && keys.ors) return 'ors';
+  if (keys.ttid && keys.ttk && state.min <= TT_MAX) return 'tt';
+  return null;
+}
+function ready() { return !!provider(); }
+function needKey() {
+  const m = MODES[state.mode];
+  if (state.min > TT_MAX) return setStatus('Maximal 4 Stunden möglich.', true);
+  if (state.mode === 'pt') return setStatus('Für ÖPNV wird ein TravelTime-Schlüssel benötigt (Zahnrad oben rechts).', true);
+  if (state.mode === 'car' && state.min > 60 && keys.ors) return setStatus('Auto über 60 min benötigt einen TravelTime-Schlüssel (OpenRouteService erlaubt max. 60 min).', true);
+  setStatus('Bitte API-Schlüssel eintragen (Zahnrad oben rechts).', true);
+}
+function steps() {
+  const T = state.min;
+  if (!state.bands || T < 15) return [T];
+  const a = Math.round(T / 3 / 5) * 5 || 5, b = Math.round(2 * T / 3 / 5) * 5;
+  return [...new Set([a, b, T])].filter(x => x > 0 && x <= T);
+}
+let seq = 0;
+async function calc() {
+  const my = ++seq, p = provider(), m = MODES[state.mode], ts = steps();
+  $('go').disabled = true; setStatus('Berechne …');
+  try {
+    const polys = p === 'ors' ? await orsIso(m.ors, ts) : await ttIso(m.tt, ts);
+    if (my !== seq) return;
+    const op = ts.length === 1 ? [.28] : [.36, .24, .14];
+    // smallest band on top: draw largest first
+    const feats = polys.sort((x, y) => y.min - x.min).map((f, i, arr) => ({
+      type: 'Feature', geometry: f.geometry,
+      properties: { min: f.min, color: m.color, op: op[arr.length - 1 - i] ?? .2 }
+    }));
+    isoData = { type: 'FeatureCollection', features: feats };
+    if (map.isStyleLoaded()) ensureLayers();
+    map.getSource('iso')?.setData(isoData);
+    fit(feats);
+    const big = feats[0];
+    const km2 = big ? area(big.geometry) : 0;
+    setStatus(`${m.name}, ${fmtMin(state.min)}: ca. ${km2 < 10 ? km2.toFixed(1) : Math.round(km2).toLocaleString('de-DE')} km² erreichbar · ${p === 'ors' ? 'OpenRouteService' : 'TravelTime'}`);
+    $('legend').innerHTML = feats.length > 1 ? feats.slice().reverse().map(f => `<span><i style="background:${m.color};opacity:${f.properties.op * 2.4}"></i>${fmtMin(f.properties.min)}</span>`).join('') : '';
+  } catch (e) {
+    if (my !== seq) return;
+    setStatus('Fehler: ' + e.message, true);
+  } finally { if (my === seq) $('go').disabled = false; }
+}
+async function orsIso(profile, ts) {
+  const r = await fetch('https://api.openrouteservice.org/v2/isochrones/' + profile, {
+    method: 'POST',
+    headers: { 'Authorization': keys.ors, 'Content-Type': 'application/json', 'Accept': 'application/geo+json' },
+    body: JSON.stringify({ locations: [state.start], range: ts.map(x => x * 60), range_type: 'time', smoothing: 10 })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || j.error || ('OpenRouteService ' + r.status));
+  return j.features.map(f => ({ geometry: f.geometry, min: Math.round(f.properties.value / 60) }));
+}
+async function ttIso(type, ts) {
+  const when = state.mode === 'pt' && $('when').value ? new Date($('when').value) : new Date();
+  const body = {
+    departure_searches: ts.map(x => ({
+      id: 't' + x, coords: { lat: state.start[1], lng: state.start[0] },
+      departure_time: when.toISOString(), travel_time: x * 60,
+      transportation: { type }
+    }))
+  };
+  const r = await fetch('https://api.traveltimeapp.com/v4/time-map', {
+    method: 'POST',
+    headers: { 'X-Application-Id': keys.ttid, 'X-Api-Key': keys.ttk, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.description || j.error_code || ('TravelTime ' + r.status));
+  return j.results.map(res => ({
+    min: +res.search_id.slice(1),
+    geometry: { type: 'MultiPolygon', coordinates: res.shapes.map(s => [ring(s.shell), ...(s.holes || []).map(ring)]) }
+  }));
+}
+const ring = pts => { const r = pts.map(p => [p.lng, p.lat]); if (r.length && (r[0][0] !== r.at(-1)[0] || r[0][1] !== r.at(-1)[1])) r.push(r[0]); return r; };
+
+function fit(feats) {
+  const b = new maplibregl.LngLatBounds();
+  const walk = c => typeof c[0] === 'number' ? b.extend(c) : c.forEach(walk);
+  feats.forEach(f => walk(f.geometry.coordinates));
+  if (b.isEmpty()) return;
+  const sh = $('sheet').offsetHeight;
+  map.fitBounds(b, { padding: { top: 80, bottom: sh + 20, left: 30, right: 30 }, maxZoom: 14, duration: 600 });
+}
+// spherical polygon area in km²
+function area(g) {
+  const R = 6371.0088, rad = Math.PI / 180;
+  const ringA = r => { let s = 0; for (let i = 0; i < r.length - 1; i++) { const [x1, y1] = r[i], [x2, y2] = r[i + 1]; s += (x2 - x1) * rad * (2 + Math.sin(y1 * rad) + Math.sin(y2 * rad)); } return Math.abs(s * R * R / 2); };
+  const poly = p => p.reduce((a, r, i) => a + (i ? -ringA(r) : ringA(r)), 0);
+  return g.type === 'Polygon' ? poly(g.coordinates) : g.coordinates.reduce((a, p) => a + poly(p), 0);
+}
+
+// keep map controls above sheet
+const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--sheeth', ($('sheet').offsetHeight + 10) + 'px'));
+ro.observe($('sheet'));
+
+renderUI();
+if (!keys.ors && !keys.ttk) setTimeout(openCfg, 600);
+}
+</script>
+</body>
+</html>
