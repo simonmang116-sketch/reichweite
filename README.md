@@ -11,7 +11,7 @@ Erreichbarkeitskarte (Isochronen): Wie weit komme ich von einem Punkt in X Minut
 
 ## Datenquellen
 - Karte: [MapLibre GL](https://maplibre.org) + [OpenFreeMap](https://openfreemap.org), Daten © OpenStreetMap-Mitwirkende
-- Auto (≤ 60 min), Fahrrad, zu Fuß, Ortssuche: [OpenRouteService](https://openrouteservice.org)
+- Auto (≤ 60 min), Fahrrad und zu Fuß (bis 5 h), Ortssuche: [OpenRouteService](https://openrouteservice.org) über `api.heigit.org`
 - ÖPNV und Auto > 60 min (bis 4 h): [TravelTime](https://traveltime.com)
 
 Ohne Echtzeitverkehr. Fahrplanbasierte ÖPNV-Berechnung zur gewählten Abfahrtszeit.

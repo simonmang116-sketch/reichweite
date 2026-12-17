@@ -87,7 +87,7 @@ dialog a{color:var(--accent)}
   </div>
   <div class="row">
     <label for="t">Zeit</label>
-    <input id="t" type="range" min="5" max="120" step="5" value="30">
+    <input id="t" type="range" min="0" max="27" step="1" value="5" aria-label="Zeit in Minuten">
     <span id="tval">30 min</span>
   </div>
   <div class="opts">
@@ -124,12 +124,16 @@ const store = {
   set(k, v) { try { localStorage.setItem('rw.' + k, JSON.stringify(v)); } catch {} }
 };
 const MODES = {
-  car:  { name: 'Auto',    color: '#e0115f', ors: 'driving-car',     tt: 'driving',          orsMax: 60 },
-  pt:   { name: 'ÖPNV',    color: '#6a2cd8', ors: null,              tt: 'public_transport', orsMax: 0 },
-  bike: { name: 'Fahrrad', color: '#0a8f6a', ors: 'cycling-regular', tt: 'cycling',          orsMax: 300 },
-  walk: { name: 'Zu Fuß',  color: '#e07a00', ors: 'foot-walking',    tt: 'walking',          orsMax: 1200 }
+  car:  { name: 'Auto',    color: '#e0115f', ors: 'driving-car',     tt: 'driving',          orsMax: 60,   max: 240 },
+  pt:   { name: 'ÖPNV',    color: '#6a2cd8', ors: null,              tt: 'public_transport', orsMax: 0,    max: 240 },
+  bike: { name: 'Fahrrad', color: '#0a8f6a', ors: 'cycling-regular', tt: 'cycling',          orsMax: 300,  max: 300 },
+  walk: { name: 'Zu Fuß',  color: '#e07a00', ors: 'foot-walking',    tt: 'walking',          orsMax: 1200, max: 300 }
 };
 const TT_MAX = 240;
+const ORS = 'https://api.heigit.org';
+// slider values: 5-min steps up to 1 h, then 15-min steps up to 5 h
+const VALS = [...Array(12)].map((_, i) => 5 + i * 5).concat([...Array(16)].map((_, i) => 75 + i * 15));
+const idxOf = m => VALS.reduce((b, v, i) => Math.abs(v - m) < Math.abs(VALS[b] - m) ? i : b, 0);
 
 let state = {
   mode: store.get('mode', 'car'),
@@ -176,7 +180,9 @@ function setStart(ll, recalc = true) {
 // ---------- UI ----------
 function renderUI() {
   document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === state.mode));
-  $('t').value = state.min; $('tval').textContent = fmtMin(state.min);
+  const mx = MODES[state.mode].max;
+  if (state.min > mx) { state.min = mx; store.set('min', mx); }
+  $('t').max = idxOf(mx); $('t').value = idxOf(state.min); $('tval').textContent = fmtMin(state.min);
   $('bands').checked = state.bands;
   $('dep').style.display = state.mode === 'pt' ? 'inline-flex' : 'none';
   document.documentElement.style.setProperty('--accent', MODES[state.mode].color);
@@ -189,7 +195,7 @@ document.querySelectorAll('#modes button').forEach(b => b.addEventListener('clic
   state.mode = b.dataset.m; store.set('mode', state.mode); renderUI();
   if (state.start && ready()) calc(); else if (state.start) needKey();
 }));
-$('t').addEventListener('input', () => { state.min = +$('t').value; $('tval').textContent = fmtMin(state.min); });
+$('t').addEventListener('input', () => { state.min = VALS[+$('t').value]; $('tval').textContent = fmtMin(state.min); });
 $('t').addEventListener('change', () => { store.set('min', state.min); if (state.start && ready()) calc(); });
 $('bands').addEventListener('change', () => { state.bands = $('bands').checked; store.set('bands', state.bands); if (state.start && ready()) calc(); });
 $('when').addEventListener('change', () => { if (state.start && ready()) calc(); });
@@ -236,7 +242,7 @@ async function suggest(pickFirst) {
   if (!keys.ors) { needKey(); return; }
   try {
     const c = map.getCenter();
-    const u = `https://api.openrouteservice.org/geocode/autocomplete?api_key=${encodeURIComponent(keys.ors)}&text=${encodeURIComponent(text)}&focus.point.lon=${c.lng}&focus.point.lat=${c.lat}&lang=de&size=6`;
+    const u = `${ORS}/pelias/v1/autocomplete?api_key=${encodeURIComponent(keys.ors)}&text=${encodeURIComponent(text)}&focus.point.lon=${c.lng}&focus.point.lat=${c.lat}&lang=de&size=6`;
     const r = await fetch(u); if (!r.ok) throw new Error(r.status);
     const j = await r.json();
     const fs = j.features || [];
@@ -265,7 +271,7 @@ function provider() {
 function ready() { return !!provider(); }
 function needKey() {
   const m = MODES[state.mode];
-  if (state.min > TT_MAX) return setStatus('Maximal 4 Stunden möglich.', true);
+  if (m.ors && state.min > m.orsMax && state.min > TT_MAX) return setStatus(`${m.name}: maximal ${fmtMin(Math.max(m.orsMax, TT_MAX))} möglich.`, true);
   if (state.mode === 'pt') return setStatus('Für ÖPNV wird ein TravelTime-Schlüssel benötigt (Zahnrad oben rechts).', true);
   if (state.mode === 'car' && state.min > 60 && keys.ors) return setStatus('Auto über 60 min benötigt einen TravelTime-Schlüssel (OpenRouteService erlaubt max. 60 min).', true);
   setStatus('Bitte API-Schlüssel eintragen (Zahnrad oben rechts).', true);
@@ -278,10 +284,19 @@ function steps() {
 }
 let seq = 0;
 async function calc() {
-  const my = ++seq, p = provider(), m = MODES[state.mode], ts = steps();
+  const my = ++seq, m = MODES[state.mode], ts = steps();
+  let p = provider();
   $('go').disabled = true; setStatus('Berechne …');
   try {
-    const polys = p === 'ors' ? await orsIso(m.ors, ts) : await ttIso(m.tt, ts);
+    let polys;
+    if (p === 'ors') {
+      try { polys = await orsIso(m.ors, ts); }
+      catch (e) {
+        // ORS unreachable/failed: fall back to TravelTime if possible
+        if (keys.ttid && keys.ttk && state.min <= TT_MAX) { p = 'tt'; polys = await ttIso(m.tt, ts); }
+        else throw e;
+      }
+    } else polys = await ttIso(m.tt, ts);
     if (my !== seq) return;
     const op = ts.length === 1 ? [.28] : [.36, .24, .14];
     // smallest band on top: draw largest first
@@ -299,11 +314,12 @@ async function calc() {
     $('legend').innerHTML = feats.length > 1 ? feats.slice().reverse().map(f => `<span><i style="background:${m.color};opacity:${f.properties.op * 2.4}"></i>${fmtMin(f.properties.min)}</span>`).join('') : '';
   } catch (e) {
     if (my !== seq) return;
-    setStatus('Fehler: ' + e.message, true);
+    const net = e instanceof TypeError;
+    setStatus(net ? `Keine Verbindung zu ${p === 'ors' ? 'OpenRouteService' : 'TravelTime'} (Netzwerk oder Dienst gestört).` : 'Fehler: ' + e.message, true);
   } finally { if (my === seq) $('go').disabled = false; }
 }
 async function orsIso(profile, ts) {
-  const r = await fetch('https://api.openrouteservice.org/v2/isochrones/' + profile, {
+  const r = await fetch(ORS + '/openrouteservice/v2/isochrones/' + profile, {
     method: 'POST',
     headers: { 'Authorization': keys.ors, 'Content-Type': 'application/json', 'Accept': 'application/geo+json' },
     body: JSON.stringify({ locations: [state.start], range: ts.map(x => x * 60), range_type: 'time', smoothing: 10 })
