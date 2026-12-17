@@ -57,6 +57,9 @@ dialog p{margin:6px 0 14px;color:var(--mut);font-size:14px}
 dialog label{display:block;font-size:14px;font-weight:600;margin-top:12px}
 dialog input{width:100%;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;margin-top:4px;background:var(--chip);font-size:16px}
 dialog a{color:var(--accent)}
+#quota div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+#quota b{font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
+#quota small{display:block;color:var(--mut);font-size:13px}
 .drow{display:flex;gap:8px;margin-top:18px}
 .drow button{flex:1;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--chip)}
 .drow button.pri{background:var(--accent);color:#fff;border:0;font-weight:700}
@@ -111,6 +114,8 @@ dialog a{color:var(--accent)}
     <label for="ttk">TravelTime API-Key</label>
     <input id="ttk" type="password" autocomplete="off" spellcheck="false">
     <p style="margin:4px 0 0">Kostenlos: <a href="https://account.traveltime.com/signup" target="_blank" rel="noopener">traveltime.com</a></p>
+    <h2 style="margin-top:20px;font-size:18px">Kontingent</h2>
+    <div id="quota" style="font-size:14px"></div>
     <div class="drow"><button value="cancel" type="submit">Abbrechen</button><button value="ok" class="pri" type="submit">Speichern</button></div>
   </form>
 </dialog>
@@ -231,7 +236,36 @@ $('go').addEventListener('click', () => ready() ? calc() : needKey());
 })();
 
 // Settings
-function openCfg() { $('orsk').value = keys.ors; $('ttid').value = keys.ttid; $('ttk').value = keys.ttk; $('dlg').showModal(); }
+// ---------- Quota ----------
+// ORS: read x-ratelimit-* response headers (last known value per endpoint)
+function noteOrs(kind, r) {
+  const rem = r.headers.get('x-ratelimit-remaining'), lim = r.headers.get('x-ratelimit-limit'), rst = r.headers.get('x-ratelimit-reset');
+  const q = store.get('quota', {});
+  if (rem === null) { if (!q[kind] || q[kind].hidden) { q[kind] = { hidden: true, at: Date.now() }; store.set('quota', q); } return; }
+  q[kind] = { rem: +rem, lim: lim === null ? null : +lim, reset: rst ? +rst : null, at: Date.now() };
+  store.set('quota', q);
+}
+// TravelTime: count own hits over the last minute (free plan: 120 per minute)
+let ttHits = [];
+function noteTT(n) { const now = Date.now(); for (let i = 0; i < n; i++) ttHits.push(now); }
+function renderQuota() {
+  const q = store.get('quota', {}), now = Date.now();
+  const fmtT = t => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const ors = (label, k) => {
+    const x = q[k];
+    if (!x) return `<div><span>${label}<small>Wird nach der nächsten Abfrage angezeigt</small></span><b>–</b></div>`;
+    if (x.hidden) return `<div><span>${label}<small>Der Dienst gibt den Wert für den Browser nicht frei. Übersicht im <a href="https://account.heigit.org" target="_blank" rel="noopener">HeiGIT-Account</a>.</small></span><b>–</b></div>`;
+    const resetTxt = x.reset ? (x.reset * 1000 < now ? 'inzwischen zurückgesetzt' : 'Reset ' + fmtT(x.reset * 1000)) : '';
+    return `<div><span>${label}<small>Stand ${fmtT(x.at)}${resetTxt ? ' · ' + resetTxt : ''}</small></span><b>${x.rem.toLocaleString('de-DE')}${x.lim ? ' / ' + x.lim.toLocaleString('de-DE') : ''}</b></div>`;
+  };
+  ttHits = ttHits.filter(t => now - t < 60000);
+  $('quota').innerHTML =
+    ors('OpenRouteService Isochronen', 'iso') +
+    ors('OpenRouteService Suche', 'geo') +
+    `<div><span>TravelTime (letzte Minute)<small>Limit gilt pro Minute (kostenlos: 120). Gesamtnutzung im <a href="https://account.traveltime.com" target="_blank" rel="noopener">TravelTime-Account</a> unter „View usage“.</small></span><b>${ttHits.length} / 120</b></div>` +
+    `<p style="margin:8px 0 0">Bei Abstufungen zählt jede Stufe bei TravelTime als eigene Abfrage, bei OpenRouteService als eine.</p>`;
+}
+function openCfg() { renderQuota(); $('orsk').value = keys.ors; $('ttid').value = keys.ttid; $('ttk').value = keys.ttk; $('dlg').showModal(); }
 $('cfg').addEventListener('click', openCfg);
 $('dlg').addEventListener('close', () => {
   if ($('dlg').returnValue !== 'ok') return;
@@ -264,7 +298,7 @@ async function suggest(pickFirst) {
   try {
     const c = map.getCenter();
     const u = `${ORS}/pelias/v1/autocomplete?api_key=${encodeURIComponent(keys.ors)}&text=${encodeURIComponent(text)}&focus.point.lon=${c.lng}&focus.point.lat=${c.lat}&lang=de&size=6`;
-    const r = await fetch(u); if (!r.ok) throw new Error(r.status);
+    const r = await fetch(u); noteOrs('geo', r); if (!r.ok) throw new Error(r.status);
     const j = await r.json();
     const fs = j.features || [];
     if (pickFirst && fs[0]) return pick(fs[0]);
@@ -345,6 +379,7 @@ async function orsIso(profile, ts) {
     headers: { 'Authorization': keys.ors, 'Content-Type': 'application/json', 'Accept': 'application/geo+json' },
     body: JSON.stringify({ locations: [state.start], range: ts.map(x => x * 60), range_type: 'time', smoothing: 10 })
   });
+  noteOrs('iso', r);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error?.message || j.error || ('OpenRouteService ' + r.status));
   return j.features.map(f => ({ geometry: f.geometry, min: Math.round(f.properties.value / 60) }));
@@ -363,6 +398,7 @@ async function ttIso(type, ts) {
     headers: { 'X-Application-Id': keys.ttid, 'X-Api-Key': keys.ttk, 'Content-Type': 'application/json', 'Accept': 'application/json' },
     body: JSON.stringify(body)
   });
+  noteTT(ts.length);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.description || j.error_code || ('TravelTime ' + r.status));
   return j.results.map(res => ({
